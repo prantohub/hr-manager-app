@@ -1,0 +1,35 @@
+name: Publish app update
+
+# Pushing a new apk/HRManager-vX.Y.Z.apk publishes it as the latest release.
+# The HR Manager app checks this repository's latest release for updates.
+on:
+  push:
+    branches: [ main ]
+    paths: [ 'apk/**.apk' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the newest APK
+        id: apk
+        run: |
+          FILE=$(ls apk/HRManager-v*.apk | sort -V | tail -1)
+          VER=$(basename "$FILE" .apk | sed 's/^HRManager-v//')
+          NOTES="apk/notes-v${VER}.md"
+          [ -f "$NOTES" ] || { echo "HR Manager v${VER}" > "$NOTES"; }
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.apk.outputs.ver }}
+          name: HR Manager v${{ steps.apk.outputs.ver }}
+          body_path: ${{ steps.apk.outputs.notes }}
+          files: ${{ steps.apk.outputs.file }}
+          make_latest: true
