@@ -3822,7 +3822,9 @@ async function hrUpload(id, bytes, etag) {
 async function hrShare(email) {
   for (const part of ['data', 'photos']) {
     const id = HRL.file[part]; if (!id) continue;
-    await gjsonApi(`${DRV}/${id}/permissions?sendNotificationEmail=${part === 'data'}&emailMessage=${encodeURIComponent('You have been added to HR Manager. Open ' + hrHome() + ' and sign in with this Gmail.')}`,
+    // one invitation email (with the message) for the data file; the photos file is shared silently
+    const q = part === 'data' ? 'sendNotificationEmail=true&emailMessage=' + encodeURIComponent('You have been added to HR Manager. Open ' + hrHome() + ' and sign in with this Gmail.') : 'sendNotificationEmail=false';
+    await gjsonApi(`${DRV}/${id}/permissions?${q}`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email }) }).catch(e => toast('Google Drive', T('Could not share the company file with') + ' ' + email + ': ' + e.message, 'error'));
   }
 }
