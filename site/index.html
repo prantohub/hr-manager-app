@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b2f52">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="hr-build" content="20261222081933">
+<meta name="hr-build" content="20261222083357">
 <title>HR Manager</title>
 <meta name="hr-picker-key" content="AIzaSyADeTuLwZJ81TcCNWeX8DyBe-hQg5Pz-iI">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -3795,6 +3795,11 @@ async function hrFind(name) {
   const q = encodeURIComponent(`name='${name}' and trashed=false`);
   return (await gjsonApi(`${DRV}?q=${q}&fields=files(id,name,owners(emailAddress,displayName),parents,modifiedTime)&pageSize=50&spaces=drive`)).files || [];
 }
+async function hrMeta(id) {
+  const r = await hrApi(`${DRV}/${id}?fields=id,name,owners(emailAddress,displayName),parents,trashed&supportsAllDrives=true`);
+  if (!r.ok) return null;
+  const f = await r.json(); return f.trashed ? null : f;
+}
 async function hrFolder() {
   const q = encodeURIComponent(`name='${HRL.FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'me' in owners`);
   const f = (await gjsonApi(`${DRV}?q=${q}&fields=files(id)`)).files || [];
@@ -3853,7 +3858,7 @@ async function hrSharedWith(email) {
 window.hrShareButton = function (input) {
   if (!/\/(employees|users)/.test(location.hash)) return null;
   const btn = h('button', { type: 'button', class: 'btn', style: { flex: '0 0 auto', whiteSpace: 'nowrap' }, title: T('Share the company files with this Gmail') });
-  const show = st => {
+  let show = st => {
     btn.innerHTML = ''; btn.disabled = st === 'busy';
     btn.style.color = st === 'ok' ? '#15803d' : st === 'err' ? '#b91c1c' : ''; btn.style.borderColor = st === 'ok' ? '#86efac' : st === 'err' ? '#fca5a5' : '';
     btn.append(st === 'ok' ? '✓ ' + T('Sent') : st === 'busy' ? T('Sending…') : st === 'err' ? '✗ ' + T('Send again') : T('Send'));
@@ -3867,7 +3872,7 @@ window.hrShareButton = function (input) {
     const err = await hrShare(e, true);
     let ok = !err; try { ok = await hrSharedWith(e); } catch (x) { }
     show(ok ? 'ok' : 'err');
-    if (ok) toast('Google Drive', T('Company files shared with') + ' ' + e + '. ' + T('They can now sign in and tap "I am staff".'), 'success');
+    if (ok) { toast('Google Drive', T('Shared with') + ' ' + e + '. ' + T('Now send them the invite link.'), 'success'); link.style.display = ''; }
     else toast('Google Drive', T('Could not share the company file with') + ' ' + e + ': ' + (err || T('not shared')), 'error');
   };
   input.addEventListener('input', () => show('idle'));
@@ -3875,7 +3880,15 @@ window.hrShareButton = function (input) {
   const e0 = email();
   if (e0 && e0 !== HRL.email) hrSharedWith(e0).then(ok => { if (ok && email() === e0) show('ok'); }).catch(() => { });
   input.style.flex = '1 1 auto'; input.style.minWidth = '0';
-  return h('div', { style: { display: 'flex', gap: '8px', alignItems: 'stretch' } }, input, btn);
+  // invite link: opens HR Manager straight at this company's file, so staff do not have to find it in their Drive
+  const link = h('button', { type: 'button', class: 'btn', style: { flex: '0 0 auto', whiteSpace: 'nowrap', display: 'none' }, onclick: async () => {
+    const url = hrHome() + '#join=' + HRL.file.data;
+    const text = T('HR Manager: open this link and sign in with') + ' ' + email() + '\n' + url;
+    try { if (navigator.share) { await navigator.share({ title: 'HR Manager', text }); return; } } catch (x) { if (x && x.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); toast(T('Invite link copied'), url, 'success'); } catch (x) { prompt(T('Copy this link'), url); }
+  } }, T('Invite link'));
+  const show0 = show; show = st => { show0(st); link.style.display = st === 'ok' ? '' : 'none'; };
+  return h('div', { style: { display: 'flex', gap: '8px', alignItems: 'stretch', flexWrap: 'wrap' } }, input, btn, link);
 };
 // a Gmail added to a user account or an employee profile gets the company files
 function hrAfterChange(method, p, body, res) {
@@ -3981,7 +3994,9 @@ async function hrPicker() {
   await new Promise((ok, fail) => { if (window.google && google.picker) return ok(); const s = document.createElement('script'); s.src = 'https://apis.google.com/js/api.js'; s.onload = () => gapi_load(ok); s.onerror = fail; document.head.append(s); });
   const tok = await hrToken(true);
   return new Promise(resolve => {
-    const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setMode(google.picker.DocsViewMode.LIST).setOwnedByMe(false).setIncludeFolders(false);   // all zip files shared with this Gmail (no search: Drive's word search can miss 'HRManager-Data.zip')
+    const join = store2('hr_join');
+    const view = join ? new google.picker.DocsView(google.picker.ViewId.DOCS).setMode(google.picker.DocsViewMode.LIST).setFileIds(join)   // invite link: exactly the company file
+      : new google.picker.DocsView(google.picker.ViewId.DOCS).setMode(google.picker.DocsViewMode.LIST).setOwnedByMe(false).setIncludeFolders(false);
     new google.picker.PickerBuilder().addView(view).setOAuthToken(tok).setDeveloperKey(HRL.pickerKey).setAppId(HRL.appId)
       .setTitle(T('Select HRManager-Data.zip shared with you'))
       .setCallback(d => { if (d.action === google.picker.Action.PICKED) resolve(d.docs); else if (d.action === google.picker.Action.CANCEL) resolve(null); }).build().setVisible(true);
@@ -3992,7 +4007,7 @@ function hrNoCompany() {
   return new Promise(resolve => hrScreen(h('h1', null, 'Welcome'), h('p', { class: 'muted' }, HRL.email),
     h('p', null, 'No HR Manager company was found in this Google account.'),
     h('button', { type: 'button', class: 'btn primary lg', style: { width: '100%', marginBottom: '10px' }, onclick: () => resolve('new') }, icon('plus'), 'Create my company'),
-    h('button', { type: 'button', class: 'btn lg', style: { width: '100%' }, onclick: e => busy(e.currentTarget, async () => { if (hrAndroid() && window.HRApp.openBrowser) return hrStaffInBrowser(); try { const d = await hrPicker(); if (d && d.length) resolve('picked'); } catch (x) { toast('Google Drive', x.message, 'error'); } }) }, icon('users'), 'I am staff — open my company'),
+    h('button', { type: 'button', class: 'btn lg', style: { width: '100%' }, onclick: e => busy(e.currentTarget, async () => { if (hrAndroid() && window.HRApp.openBrowser) return hrStaffInBrowser(); try { const d = await hrPicker(); if (d && d.length) { HRL.pickedId = d[0].id; resolve('picked'); } } catch (x) { toast('Google Drive', x.message, 'error'); } }) }, icon('users'), 'I am staff — open my company'),
     h('div', { class: 'small muted', style: { marginTop: '10px' } }, 'Staff and employees: your HR must first add your Gmail in Users or on your employee profile. Then tap "I am staff" and select HRManager-Data.zip.'),
     h('button', { type: 'button', class: 'btn ghost', style: { width: '100%', marginTop: '10px' }, onclick: () => hrSignOut() }, 'Use another Google account')));
 }
@@ -4000,7 +4015,7 @@ function hrNoCompany() {
 // The Google file picker needs the Google sign-in of a real browser; the app's own view has none.
 // So the app opens this page in Chrome once; picking the file there gives this Gmail access for the app too.
 function hrStaffInBrowser() {
-  window.HRApp.openBrowser(hrHome());
+  window.HRApp.openBrowser(hrHome() + (store2('hr_join') ? '#join=' + store2('hr_join') : ''));
   const again = () => { document.removeEventListener('visibilitychange', onBack); hrOpen().catch(e => hrLoginScreen(e.message)); };
   const onBack = () => { if (document.visibilityState === 'visible') again(); };
   document.addEventListener('visibilitychange', onBack);
@@ -4010,7 +4025,7 @@ function hrStaffInBrowser() {
       h('li', null, T('Tap "I am staff", select HRManager-Data.zip, then "Select".')),
       h('li', null, T('Come back to this app. It opens your company by itself.'))),
     h('button', { type: 'button', class: 'btn primary lg', style: { width: '100%', marginBottom: '10px' }, onclick: again }, 'I have selected them — continue'),
-    h('button', { type: 'button', class: 'btn ghost', style: { width: '100%' }, onclick: () => window.HRApp.openBrowser(hrHome()) }, 'Open Chrome again'));
+    h('button', { type: 'button', class: 'btn ghost', style: { width: '100%' }, onclick: () => window.HRApp.openBrowser(hrHome() + (store2('hr_join') ? '#join=' + store2('hr_join') : '')) }, 'Open Chrome again'));
 }
 
 // ------------------------------------------------------------------ open the company
@@ -4028,11 +4043,13 @@ async function hrOpen() {
   let files = await hrFind(HRL.DATA);
   let pick = null;
   const last = store2('hr_file');
+  // a file shared with staff is not always listed by the name search: open it by its id (last used, or from the invite link)
+  if (!files.length) for (const id of [last, store2('hr_join')]) { if (!id) continue; const f = await hrMeta(id); if (f) { files = [f]; break; } }
   if (files.length > 1) pick = files.find(f => f.id === last) || await hrChoose(files);
   else if (files.length === 1) pick = files[0];
   else {
     const a = await hrNoCompany();
-    if (a === 'picked') files = await hrFind(HRL.DATA), pick = files.find(f => !f.owners || f.owners[0].emailAddress !== HRL.email) || files[0];
+    if (a === 'picked') { pick = await hrMeta(HRL.pickedId); if (!pick) throw new Error(T('Could not open the selected file. Ask the owner to tap Send again.')); }
     else pick = 'new';
   }
   hrSplash('Opening your company…', 'Starting the HR engine (first time can take a minute)');
@@ -4089,6 +4106,8 @@ async function hrFresh() {
 }
 async function hrStart() {
   hrFresh();
+  const jm = /^#join=([\w-]+)/.exec(location.hash);
+  if (jm) { store2('hr_join', jm[1]); history.replaceState(null, '', location.pathname + '#/'); }
   hrSplash('Loading…');
   if (hrTokenFromUrl() === 'wait') return;
   HRL.email = store2('hr_email') || '';
