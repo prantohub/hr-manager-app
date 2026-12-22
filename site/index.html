@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b2f52">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="hr-build" content="20261222054926">
+<meta name="hr-build" content="20261222060130">
 <title>HR Manager</title>
 <meta name="hr-picker-key" content="AIzaSyADeTuLwZJ81TcCNWeX8DyBe-hQg5Pz-iI">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -3822,16 +3822,25 @@ async function hrUpload(id, bytes, etag) {
   if (!r.ok) throw new Error((j.error && j.error.message) || ('Google Drive error ' + r.status));
   return { etag: j.etag };
 }
-// share both company files with a Gmail; returns null when done, else the error text
+// share both company files with a Gmail; returns null when done, else the error text (which file and Drive's reason)
 async function hrShare(email, quiet) {
-  let err = null;
+  const errs = [];
   for (const part of ['data', 'photos']) {
-    const id = HRL.file[part]; if (!id) { if (part === 'data') err = T('The company file is not open yet.'); continue; }
-    try {
-      await gjsonApi(`${DRV}/${id}/permissions?sendNotificationEmail=false`,   // silent: Drive can refuse the invitation email for an unverified app
-        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email }) });
-    } catch (e) { err = err || e.message; }
+    const id = HRL.file[part], label = part === 'data' ? 'HRManager-Data.zip' : 'HRManager-Photos.zip';
+    if (!id) { errs.push(label + ': ' + T('the file is not open on this device.')); continue; }
+    const body = JSON.stringify({ role: 'writer', type: 'user', emailAddress: email });
+    let last = null;
+    for (const notify of [false, true]) {   // silent first; some files can only be shared with Google's notice email
+      const r = await hrApi(`${DRV}/${id}/permissions?sendNotificationEmail=${notify}&supportsAllDrives=true`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+      if (r.ok) { last = null; break; }
+      const j = await r.json().catch(() => ({}));
+      const e = j.error || {};
+      last = (e.message || ('HTTP ' + r.status)) + (e.errors && e.errors[0] && e.errors[0].reason ? ' [' + e.errors[0].reason + ']' : '') + ' (' + r.status + ')';
+      console.warn('share', part, notify, r.status, j);
+    }
+    if (last) errs.push(label + ': ' + last);
   }
+  const err = errs.length ? errs.join(' · ') : null;
   if (err && !quiet) toast('Google Drive', T('Could not share the company file with') + ' ' + email + ': ' + err, 'error');
   return err;
 }
