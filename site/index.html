@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b2f52">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="hr-build" content="20261222053841">
+<meta name="hr-build" content="20261222054926">
 <title>HR Manager</title>
 <meta name="hr-picker-key" content="AIzaSyADeTuLwZJ81TcCNWeX8DyBe-hQg5Pz-iI">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -1514,6 +1514,8 @@ function buildForm(fields, values = {}, { cols = 2, onChange, hideReadonlyEmpty 
         input.value = v === null || v === undefined ? '' : (f.type === 'datetime' ? String(v).slice(0, 16) : v);
         get = () => input.value === '' ? null : (['number', 'money', 'int'].includes(f.type) ? Number(input.value) : input.value);
         set = x => input.value = x ?? '';
+        // Google Drive version: a "Send" button beside a staff Gmail shares the company files with it
+        if (f.type === 'email' && f.name === 'email' && window.hrShareButton) input._wrap = window.hrShareButton(input);
         if (f.name === 'latitude') input.addEventListener('paste', e => {
           // Accept "23.7808, 90.4093" copied from Google Maps and split it into latitude + longitude.
           const m = (e.clipboardData || window.clipboardData).getData('text').match(/(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)/);
@@ -1521,7 +1523,7 @@ function buildForm(fields, values = {}, { cols = 2, onChange, hideReadonlyEmpty 
         });
       }
     }
-    if (input) { input.addEventListener && input.addEventListener('input', fire); input.addEventListener && input.addEventListener('change', fire); fieldEl.append(lab, input); }
+    if (input) { input.addEventListener && input.addEventListener('input', fire); input.addEventListener && input.addEventListener('change', fire); fieldEl.append(lab, input._wrap || input); }
     if (f.help) fieldEl.append(h('div', { class: 'help' }, f.help));
     fieldEl.append(h('div', { class: 'err' }));
     ctrls[f.name] = { f, get, set, el: fieldEl };
@@ -3820,15 +3822,53 @@ async function hrUpload(id, bytes, etag) {
   if (!r.ok) throw new Error((j.error && j.error.message) || ('Google Drive error ' + r.status));
   return { etag: j.etag };
 }
-async function hrShare(email) {
+// share both company files with a Gmail; returns null when done, else the error text
+async function hrShare(email, quiet) {
+  let err = null;
   for (const part of ['data', 'photos']) {
-    const id = HRL.file[part]; if (!id) continue;
-    // one invitation email (with the message) for the data file; the photos file is shared silently
-    const q = 'sendNotificationEmail=false';   // silent: Drive can refuse the invitation-email variant for an unverified app
-    await gjsonApi(`${DRV}/${id}/permissions?${q}`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email }) }).catch(e => toast('Google Drive', T('Could not share the company file with') + ' ' + email + ': ' + e.message, 'error'));
+    const id = HRL.file[part]; if (!id) { if (part === 'data') err = T('The company file is not open yet.'); continue; }
+    try {
+      await gjsonApi(`${DRV}/${id}/permissions?sendNotificationEmail=false`,   // silent: Drive can refuse the invitation email for an unverified app
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email }) });
+    } catch (e) { err = err || e.message; }
   }
+  if (err && !quiet) toast('Google Drive', T('Could not share the company file with') + ' ' + email + ': ' + err, 'error');
+  return err;
 }
+// is the company data file already shared with this Gmail?
+async function hrSharedWith(email) {
+  if (!HRL.file.data) return false;
+  const j = await gjsonApi(`${DRV}/${HRL.file.data}/permissions?fields=permissions(emailAddress,role)`);
+  return (j.permissions || []).some(p => String(p.emailAddress || '').toLowerCase() === email);
+}
+// "Send" button next to the Email box on employee and user forms
+window.hrShareButton = function (input) {
+  if (!/\/(employees|users)/.test(location.hash)) return null;
+  const btn = h('button', { type: 'button', class: 'btn', style: { flex: '0 0 auto', whiteSpace: 'nowrap' }, title: T('Share the company files with this Gmail') });
+  const show = st => {
+    btn.innerHTML = ''; btn.disabled = st === 'busy';
+    btn.style.color = st === 'ok' ? '#15803d' : st === 'err' ? '#b91c1c' : ''; btn.style.borderColor = st === 'ok' ? '#86efac' : st === 'err' ? '#fca5a5' : '';
+    btn.append(st === 'ok' ? '✓ ' + T('Sent') : st === 'busy' ? T('Sending…') : st === 'err' ? '✗ ' + T('Send again') : T('Send'));
+  };
+  const email = () => String(input.value || '').trim().toLowerCase();
+  btn.onclick = async () => {
+    const e = email();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return toast('Gmail', T('Enter the staff member\'s Gmail first.'), 'error');
+    if (e === HRL.email) return toast('Gmail', T('This is your own Gmail.'), 'error');
+    show('busy');
+    const err = await hrShare(e, true);
+    let ok = !err; try { ok = await hrSharedWith(e); } catch (x) { }
+    show(ok ? 'ok' : 'err');
+    if (ok) toast('Google Drive', T('Company files shared with') + ' ' + e + '. ' + T('They can now sign in and tap "I am staff".'), 'success');
+    else toast('Google Drive', T('Could not share the company file with') + ' ' + e + ': ' + (err || T('not shared')), 'error');
+  };
+  input.addEventListener('input', () => show('idle'));
+  show('idle');
+  const e0 = email();
+  if (e0 && e0 !== HRL.email) hrSharedWith(e0).then(ok => { if (ok && email() === e0) show('ok'); }).catch(() => { });
+  input.style.flex = '1 1 auto'; input.style.minWidth = '0';
+  return h('div', { style: { display: 'flex', gap: '8px', alignItems: 'stretch' } }, input, btn);
+};
 // a Gmail added to a user account or an employee profile gets the company files
 function hrAfterChange(method, p, body, res) {
   let email = '';
