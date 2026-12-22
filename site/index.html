@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b2f52">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="hr-build" content="20261222051651">
+<meta name="hr-build" content="20261222053542">
 <title>HR Manager</title>
 <meta name="hr-picker-key" content="AIzaSyADeTuLwZJ81TcCNWeX8DyBe-hQg5Pz-iI">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -3933,7 +3933,7 @@ async function hrPicker() {
   await new Promise((ok, fail) => { if (window.google && google.picker) return ok(); const s = document.createElement('script'); s.src = 'https://apis.google.com/js/api.js'; s.onload = () => gapi_load(ok); s.onerror = fail; document.head.append(s); });
   const tok = await hrToken(true);
   return new Promise(resolve => {
-    const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setMode(google.picker.DocsViewMode.LIST).setQuery('HRManager').setOwnedByMe(false);
+    const view = new google.picker.DocsView(google.picker.ViewId.DOCS).setMode(google.picker.DocsViewMode.LIST).setOwnedByMe(false).setIncludeFolders(false).setMimeTypes('application/zip,application/x-zip-compressed,application/octet-stream');   // all zip files shared with this Gmail (no search: Drive's word search can miss 'HRManager-Data.zip')
     new google.picker.PickerBuilder().addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED).setOAuthToken(tok).setDeveloperKey(HRL.pickerKey).setAppId(HRL.appId)
       .setTitle(T('Select both HR Manager files shared with you'))
       .setCallback(d => { if (d.action === google.picker.Action.PICKED) resolve(d.docs); else if (d.action === google.picker.Action.CANCEL) resolve(null); }).build().setVisible(true);
