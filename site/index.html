@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#1b2f52">
 <meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="hr-build" content="20261222051651">
 <title>HR Manager</title>
 <meta name="hr-picker-key" content="AIzaSyADeTuLwZJ81TcCNWeX8DyBe-hQg5Pz-iI">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
@@ -3823,7 +3824,7 @@ async function hrShare(email) {
   for (const part of ['data', 'photos']) {
     const id = HRL.file[part]; if (!id) continue;
     // one invitation email (with the message) for the data file; the photos file is shared silently
-    const q = part === 'data' ? 'sendNotificationEmail=true&emailMessage=' + encodeURIComponent('You have been added to HR Manager. Open ' + hrHome() + ' and sign in with this Gmail.') : 'sendNotificationEmail=false';
+    const q = 'sendNotificationEmail=' + (part === 'data');   // Google's own invitation email for the data file only
     await gjsonApi(`${DRV}/${id}/permissions?${q}`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ role: 'writer', type: 'user', emailAddress: email }) }).catch(e => toast('Google Drive', T('Could not share the company file with') + ' ' + email + ': ' + e.message, 'error'));
   }
@@ -4026,7 +4027,15 @@ async function hrSignOut() {
   if (hrAndroid() && window.HRApp.signOut) window.HRApp.signOut();
   location.href = location.pathname;
 }
+async function hrFresh() {
+  try {
+    const mine = (document.querySelector('meta[name="hr-build"]') || {}).content; if (!mine) return;
+    const live = (await (await _fetchNet('version.txt', { cache: 'no-store' })).text()).trim();
+    if (live && live !== mine && ss('hr_reloaded') !== live) { ss('hr_reloaded', live); await _fetchNet(location.pathname, { cache: 'reload' }); location.reload(); }
+  } catch (e) { }
+}
 async function hrStart() {
+  hrFresh();
   hrSplash('Loading…');
   if (hrTokenFromUrl() === 'wait') return;
   HRL.email = store2('hr_email') || '';
